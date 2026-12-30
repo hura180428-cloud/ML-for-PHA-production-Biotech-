@@ -58,11 +58,11 @@ WASTE = {"chlorella": "by-product (defatted Chlorella biomass)",
          "PLA": "plastic waste (hydrolysed PLA)", "PBS": "plastic waste (hydrolysed PBS)",
          "PBAT": "plastic waste (hydrolysed PBAT)"}
 COST_INDEX = {s: 1.0 for s in WASTE}                       # by-products / waste
-PURE_COST = 3.0                                            # pure chemicals: ~3x more expensive (assumption)
+PURE_COST = 3.0                                            # pure chemicals: ~3x
 
 
 # Ordinal encoding of the carbon source: by-products / waste (preferred) get the lowest codes, pure chemicals follow.
-# The order WITHIN each group is a provisional choice - change it if you have another criterion.
+# The order WITHIN each group is a provisional choice
 SOURCE_ORDER = {s: i for i, s in enumerate(
     ["lignocellulose", "chlorella", "glycerol", "cooking_oil", "PLA", "PBS", "PBAT",          # by-products / waste
      "glucose", "mixed_sugar", "succinic", "adipic", "LA", "BDO", "TPA", "S+B", "S+T+B"], 1)}  # pure chemicals
@@ -73,11 +73,6 @@ def source_cost(s):
 
 
 def parse_ratio(v):
-    """Initial C/N -> (C, N). Excel auto-converted some cells such as '20/1', '10:1', '50:1' into times / dates; decode them back:
-       - datetime.time(h, m)        -> h : m                 (e.g. 10:01 -> 10:1)
-       - datetime (format [h]:mm)   -> (days*24 + hours) : m (e.g. 1900-01-02 02:01 -> 50:1)
-       - date serial number (> 1000)-> day / month           (e.g. 46042 = 20-Jan -> 20/1)
-    """
     if isinstance(v, datetime.datetime):
         if v.year == 1900:
             return float(v.day * 24 + v.hour), float(v.minute)
@@ -99,13 +94,13 @@ def parse_ratio(v):
 
 
 def load_clean():
-    raw = pd.read_excel(XLSX, header=0).iloc[1:]          # drop the sub-header row
+    raw = pd.read_excel(XLSX, header=0).iloc[1:]         
     raw.columns = ["t", "source", "csw", "N", "CN", "DCW", "size", "vol", "rpm", "DO", "OD",
                    "PHA", "PHAc", "asta", "HV", "link"]
     num = lambda s: pd.to_numeric(s, errors="coerce")
     d = pd.DataFrame(index=raw.index)
     d["time_h"] = num(raw.t)
-    d["source"] = raw.source.map(lambda x: SOURCE_MAP.get(str(x).strip(), str(x).strip()))   # strip stray whitespace
+    d["source"] = raw.source.map(lambda x: SOURCE_MAP.get(str(x).strip(), str(x).strip())) 
     cn = raw.CN.map(parse_ratio)
     ratio = cn.map(lambda x: x[0] / x[1])                  # C/N as written in the sheet
     d["N0"] = num(raw.N).fillna(cn.map(lambda x: x[1]))    # initial (NH4)2SO4, g/L
@@ -114,13 +109,13 @@ def load_clean():
     # experiment mode (ordinal): flask = 0, fermenter 2.5 L = 1, fermenter 5 L = 2
     d["mode"] = raw["size"].map(lambda s: np.nan if not isinstance(s, str) else (0 if "Flask" in s else (1 if "2.5" in s else 2)))
     d["volume_L"] = num(raw.vol)
-    d["rpm"] = num(raw.rpm)                                # fermenters controlled by DO > 20%: rpm left blank
-    d.loc[d.rpm.isna(), "rpm"] = 300.0                     # (all other fermenters run at 300 rpm)
+    d["rpm"] = num(raw.rpm)                                
+    d.loc[d.rpm.isna(), "rpm"] = 300.0                    
     d["DCW"], d["PHA_gL"] = num(raw.DCW), num(raw.PHA)
-    d["C_resid"] = num(raw.csw)                                    # residual carbon at time t (g/L)
-    d["C_consumed"] = (d.C0 - d.C_resid).clip(lower=0)             # carbon consumed (g/L); NaN if not measured
-    d["C_cons_frac"] = (d.C_consumed / d.C0).clip(upper=1)         # fraction consumed (0-1)
-    # target: PHA content (% DCW) taken as-is from the file; missing / '-' cells stay blank and are dropped (never imputed)
+    d["C_resid"] = num(raw.csw)                                    
+    d["C_consumed"] = (d.C0 - d.C_resid).clip(lower=0)            
+    d["C_cons_frac"] = (d.C_consumed / d.C0).clip(upper=1)        
+    # target: PHA content (% DCW) taken as-is from the file; missing / '-' 
     d["PHA_content"] = num(raw.PHAc)
     # experiment group = same carbon source, C0, N0, equipment => replicates + the time series
     d["group"] = (d.source + "|" + d.C0.round(2).astype(str) + "|" + d.N0.astype(str) + "|"
@@ -153,7 +148,7 @@ def load_clean():
 #    mode: 0 flask, 1 fermenter 2.5 L, 2 fermenter 5 L | source_code: ordinal (by-products first, pure chemicals after)
 # ----------------------------------------------------------------------------
 NUM = ["log_time", "C0", "N0", "log_CN", "CN_x_time", "mode", "volume_L", "rpm", "source_code"]
-CONS = ["C_consumed", "C_cons_frac"]          # carbon consumed (MEASURED, not predicted; NaN if not measured)
+CONS = ["C_consumed", "C_cons_frac"]         
 
 
 def design(d, cons=False):
@@ -167,16 +162,12 @@ def poly_design(d):
     X["t*C0"], X["t*N0"], X["C0*N0"] = X.t * X.C0, X.t * X.N0, X.C0 * X.N0
     return X
 
-
 def metrics(y, p):
     return dict(R2=r2_score(y, p), RMSE=mean_squared_error(y, p) ** 0.5, MAE=mean_absolute_error(y, p))
 
 
 def stratified_split(d, test_frac=0.1, seed=SEED):
-    """Row-level split, stratified by carbon source, chosen at RANDOM (not based on time):
-       every source contributes ~test_frac of its rows to the test set (at least 1, never all of them)
-       => every carbon source is present in both train and test.
-       Note: replicates at the same time point can fall into both train and test => the test score may be optimistic."""
+    
     rng = np.random.default_rng(seed)
     test_idx = []
     for s, g in d.groupby("source"):
@@ -212,9 +203,7 @@ GRIDS = {
 
 
 def tune_top3(scores, fitted, Xa, ya, groups, Xb, yb, n=3, tag="base"):
-    """Take the n best LazyPredict models (descending R2) that have a grid, tune their hyperparameters with
-       GridSearchCV (exhaustive grid search) + GroupKFold(5) on TRAIN (rows duplicated by oversampling share a group
-       => no leakage into the validation folds), then evaluate tuned vs default on TEST."""
+    
     chosen = []
     for name in scores.sort_values("R-Squared", ascending=False).index:
         est = getattr(fitted[name], "named_steps", {}).get("regressor")
@@ -226,8 +215,7 @@ def tune_top3(scores, fitted, Xa, ya, groups, Xb, yb, n=3, tag="base"):
 
 
 def plot_parity_grid(models, Xa, ya, Xb, yb, path, target="PHA content (% DCW)"):
-    """Grid of actual-vs-predicted plots, one panel per model: train (green, small), test (red, large), dashed y = x line,
-       metrics box (R2 train, R2 test, RMSE test); the last panel holds the Train / Test legend."""
+    """Grid of actual-vs-predicted plots"""
     n = len(models)
     ncols = 2 if n + 1 <= 4 else 3
     nrows = int(np.ceil((n + 1) / ncols))
@@ -259,8 +247,7 @@ def plot_parity_grid(models, Xa, ya, Xb, yb, path, target="PHA content (% DCW)")
 
 
 def plot_density_scatter(models, Xa, ya, Xb, yb, path, target="PHA content (% DCW)"):
-    """Actual-vs-predicted scatter coloured by point DENSITY (2-D KDE): rows = models, columns = Train / Test.
-       Dark / warm colours = regions where many points overlap; points are drawn in order of increasing density."""
+    """Actual-vs-predicted scatter coloured by point DENSITY (2-D KDE)"""
     from scipy.stats import gaussian_kde
     ya, yb = np.asarray(ya, float), np.asarray(yb, float)
     lim = 1.05 * max(ya.max(), yb.max())
@@ -270,7 +257,7 @@ def plot_density_scatter(models, Xa, ya, Xb, yb, path, target="PHA content (% DC
             ax, p = axes[r, c], m.predict(X)
             try:
                 z = gaussian_kde(np.vstack([y, p]))(np.vstack([y, p]))
-            except Exception:                                  # too few points / degenerate -> KDE cannot be computed
+            except Exception:                                
                 z = np.ones(len(y))
             o = np.argsort(z)
             sc = ax.scatter(y[o], p[o], c=z[o], s=22 if lab == "Train" else 45, cmap="jet", linewidths=0)
@@ -303,8 +290,7 @@ def plot_feature_importance(models, feature_names, path):
 
 
 def tune_models(chosen, Xa, ya, groups, Xb, yb, tag="base", grids=None):
-    """Grid search for a list of (name, estimator); results are sorted by tuned test R2, descending.
-       grids: dict {class_name: grid}; if None, the default GRIDS are used."""
+
     grids = grids or GRIDS
     rows, tuned, test_pred = [], {}, {}
     for name, est in chosen:
@@ -343,30 +329,26 @@ def tune_models(chosen, Xa, ya, groups, Xb, yb, tag="base", grids=None):
         print(f"  {r.model}: {r.best_params}")
     return tuned, res
 
-
+# Oversampling
 def oversample(train_df, seed=SEED):
-    """Random oversampling on the TRAIN set only (after the split), by C/N level: the most frequent C/N level
-       (usually 20/1) sets the reference; EVERY C/N level with fewer rows than half of that reference is resampled
-       (with replacement) up to half the row count of the most frequent level. Levels that already have enough
-       rows are left unchanged. The test set is never touched."""
+  
     rng = np.random.default_rng(seed)
     level = train_df.CN.round(1)
-    target = int(round(0.5 * level.value_counts().max()))          # half the row count of the most frequent level
+    target = int(round(0.5 * level.value_counts().max()))       
     parts = [train_df]
     for lv, g in train_df.groupby(level):
         extra = target - len(g)
         if extra > 0:
             parts.append(g.iloc[rng.integers(0, len(g), size=extra)])
-    return pd.concat(parts).sample(frac=1, random_state=seed)      # shuffle
-
+    return pd.concat(parts).sample(frac=1, random_state=seed)    
 
 def main():
     d = load_clean()
     d["log_time"] = np.log1p(d.time_h)                  # log(1 + time)
     d["log_CN"] = np.log(d.CN)                          # log(C/N)
     d["CN_x_time"] = d.CN * d.time_h                    # interaction: C/N x time
-    d["cv_group"] = d.group + "|" + d.time_h.astype(str)          # CV group: same experiment + same time point
-    nan_rows = d[NUM].isna().any(axis=1)                 # safety: models cannot take NaN in the features
+    d["cv_group"] = d.group + "|" + d.time_h.astype(str)          
+    nan_rows = d[NUM].isna().any(axis=1)                
     if nan_rows.any():
         print(f"Dropping {int(nan_rows.sum())} rows with missing features:", d.loc[nan_rows, NUM].isna().sum()[lambda s: s > 0].to_dict())
         d = d[~nan_rows]
@@ -380,15 +362,15 @@ def main():
     print(f"Train/test split: {len(tr)} / {len(te)} rows (test = {100 * len(te) / len(d):.1f}%)")
 
     # ------------------------------------------------------------------------
-    # 3b. STANDARDISATION (StandardScaler fitted on train ONLY) -> LazyPredict model comparison (optional)
+    # 3b. STANDARDISATION -> LazyPredict model comparison
     # ------------------------------------------------------------------------
     def standardize(train_df, test_df, cols):
         sc_ = StandardScaler().fit(train_df[cols])
         f = lambda x: pd.DataFrame(sc_.transform(x[cols]), columns=cols, index=x.index)
         return sc_, f(train_df), f(test_df)
-
+#  lazy predict
     def run_lazy(train_df, test_df, cols, tag):
-        """Standardise -> LazyPredict; print a single table sorted by descending R2."""
+
         _, Xa, Xb = standardize(train_df, test_df, cols)
         ya, yb = train_df.PHA_content.values, test_df.PHA_content.values
         lazy = LazyRegressor(verbose=0, ignore_warnings=True, random_state=SEED)
@@ -399,7 +381,6 @@ def main():
         print(scores.round(3).to_string())
         return Xa, Xb, lazy.provide_models(Xa, Xb, ya, yb), scores
 
-    # condition features + carbon source (ordinal); oversampling on train only
     tr_os = oversample(tr)
     if USE_LAZYPREDICT:
         Xtr, Xte, fitted, scores = run_lazy(tr_os, te, NUM, "base")
